@@ -1,5 +1,5 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from 'react'
-import { analyze, uploadReport, type Analysis, type PanelAnalysis, type ParsedDocument, type Patient } from '../api/reports'
+import { analyze, uploadReport, type Analysis, type ParsedDocument, type Patient } from '../api/reports'
 import BiomarkerEditor, { type LabResult, type Panel } from '../components/BiomarkerEditor'
 import { Link, useNavigate } from 'react-router-dom'
 import { saveReport } from '../api/records'
@@ -67,11 +67,14 @@ function Overview({ results }: { results: LabResult[] }) {
 // Results kept in this browser tab while the user logs in to save them.
 const PENDING_SAVE_KEY = 'pendingSave'
 
+/** Results the user confirmed, the patient details they were analyzed with, and the analysis. */
+type Confirmed = { results: LabResult[]; patient: Patient } & Analysis
+
 interface PendingSave {
   uploadRef: string
   filename: string
   document: ParsedDocument
-  confirmed: { results: LabResult[]; analyses: PanelAnalysis[] } | null
+  confirmed: Confirmed | null
 }
 
 function takePendingSave(): PendingSave | null {
@@ -155,7 +158,7 @@ export default function UploadPage() {
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   // The confirmed (possibly corrected) results and the panel analyses computed from them.
-  const [confirmed, setConfirmed] = useState<({ results: LabResult[]; patient: Patient } & Analysis) | null>(null)
+  const [confirmed, setConfirmed] = useState<Confirmed | null>(null)
   const [analyzeError, setAnalyzeError] = useState<string | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
   // Bumped on each upload so the editor starts fresh from the new parse,
@@ -185,7 +188,7 @@ export default function UploadPage() {
     }
     setSaveState({ kind: 'saving' })
     try {
-      await saveReport(uploadRef, filename, confirmed?.results)
+      await saveReport(uploadRef, filename, confirmed?.results, confirmed?.patient)
       setSaveState({ kind: 'saved' })
     } catch (err) {
       setSaveState({

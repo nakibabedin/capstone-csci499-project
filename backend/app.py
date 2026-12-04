@@ -5,7 +5,7 @@ from uuid import uuid4
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
 from flask_cors import CORS
-from models import Biomarker, BiomarkerResult, Report, User, db
+from db_models import Biomarker, BiomarkerResult, Report, User, db
 from werkzeug.utils import secure_filename
 
 

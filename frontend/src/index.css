@@ -3,6 +3,9 @@
 
 @import "tailwindcss";
 
+/* Dark mode is driven by a `dark` class on <html> (see ThemeToggle), not the OS setting. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --surface: #ffffff;
   --surface-2: #f8fafc;
@@ -25,6 +28,56 @@
   color: var(--text);
   background-color: var(--bg);
   -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- Dark theme ----------
+   Overrides the app variables and remaps the Tailwind palette entries the pages use,
+   so existing utilities like bg-white / text-slate-600 adapt without per-file dark: variants. */
+
+.dark {
+  color-scheme: dark;
+
+  --surface: #0f172a;
+  --surface-2: #1e293b;
+  --bg: #020617;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --border: #334155;
+  --primary: #2bb3bf;
+  --primary-hover: #4cc6d1;
+  --primary-soft: #11343a;
+  --normal: #4ade80;
+  --normal-soft: #14361f;
+  --danger: #f87171;
+  --danger-soft: #450a0a;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.35);
+
+  --color-white: #0f172a;
+  --color-slate-50: #172033;
+  --color-slate-100: #1e293b;
+  --color-slate-200: #334155;
+  --color-slate-300: #475569;
+  --color-slate-400: #64748b;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #a8b5c7;
+  --color-slate-700: #cbd5e1;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
+
+  --color-green-100: #14361f;
+  --color-green-700: #4ade80;
+  --color-orange-100: #431d0a;
+  --color-orange-700: #fb923c;
+  --color-red-100: #450a0a;
+  --color-red-700: #f87171;
+  --color-blue-100: #172554;
+  --color-blue-700: #60a5fa;
+  --color-teal-700: #2dd4bf;
+}
+
+.dark .dev-badge {
+  background: #422006;
+  color: #fcd34d;
 }
 
 * {
