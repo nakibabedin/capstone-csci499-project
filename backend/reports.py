@@ -69,7 +69,7 @@ def _number(value, low, high):
     return value if ok else None
 
 
-def _patient():
+def request_patient():
     """The request's `patient` age, sex, height (cm) and weight (kg), with anything missing
     or invalid as None, plus BMI when both height and weight are given."""
     patient = (request.get_json(silent=True) or {}).get("patient")
@@ -91,7 +91,7 @@ def analyze():
     results = _corrected_results()
     if not results:
         return jsonify({"error": "No results to analyze."}), 400
-    patient = _patient()
+    patient = request_patient()
     return jsonify({"analyses": available_analyses(results, patient), "overall": report_models(results, patient)})
 
 
@@ -104,7 +104,7 @@ def summarize_panel(panel_id):
     results = _corrected_results()
     if not results:
         return jsonify({"error": "No results to summarize."}), 400
-    patient = _patient()
+    patient = request_patient()
     analysis = next((a for a in available_analyses(results, patient) if a["id"] == panel_id), None)
     if analysis is None:
         return jsonify({"error": "Not enough of this panel's tests are in the report to summarize it."}), 400

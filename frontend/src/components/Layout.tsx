@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { supabase, supabaseDisabled } from '../api/supabase'
+import ThemeToggle from './ThemeToggle'
 
 const links = [
   { to: '/', label: 'Home' },
@@ -56,6 +57,7 @@ export default function Layout() {
         </nav>
 
         <div className="nav-user">
+          <ThemeToggle />
           {supabaseDisabled ? (
             <span className="dev-badge" title="VITE_DISABLE_SUPABASE=true">
               Dev mode · no login

@@ -1,15 +1,20 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   deleteReport,
   getReport,
   getReportPdf,
+  getTrends,
   listReports,
   type SavedReport,
   type SavedReportDetail,
+  type Trend,
 } from '../api/records'
 import type { ReportDate } from '../api/reports'
 import ResultsTable from '../components/ResultsTable'
+import BiomarkerTrendChart from '../components/charts/BiomarkerTrendChart'
+import ReportSummaryChart from '../components/charts/ReportSummaryChart'
+import SparklineGrid from '../components/charts/SparklineGrid'
 
 // Styled with Tailwind classes only; colors come from the variables in index.css.
 const card = 'rounded-xl border border-slate-200 bg-white p-5 shadow-sm'
@@ -39,11 +44,33 @@ function Stat({ label, value, accent }: { label: string; value: number; accent: 
   )
 }
 
-function SavedReportCard({ report, onDeleted }: { report: SavedReport; onDeleted: (id: string) => void }) {
+/** A request to scroll to a report and show its results; `nonce` repeats a click on the same one. */
+interface Focus {
+  id: string
+  nonce: number
+}
+
+function SavedReportCard({
+  report,
+  focus,
+  onDeleted,
+}: {
+  report: SavedReport
+  focus: Focus | null
+  onDeleted: (id: string) => void
+}) {
   const [detail, setDetail] = useState<SavedReportDetail | null>(null)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const ref = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    if (focus?.id !== report.id) return
+    ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    if (!open) void toggleResults()
+    // Only when a new focus request arrives.
+  }, [focus])
 
   async function toggleResults() {
     setError(null)
@@ -93,7 +120,10 @@ function SavedReportCard({ report, onDeleted }: { report: SavedReport; onDeleted
 
   const { summary } = report
   return (
-    <article className={`${card} flex flex-col gap-4`}>
+    <article
+      ref={ref}
+      className={`${card} flex scroll-mt-4 flex-col gap-4 ${focus?.id === report.id ? 'ring-2 ring-(--primary)' : ''}`}
+    >
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h3 className="mb-1 break-words text-base font-semibold">
@@ -173,16 +203,81 @@ function SavedReportCard({ report, onDeleted }: { report: SavedReport; onDeleted
 export default function DashboardPage() {
   const [reports, setReports] = useState<SavedReport[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [trends, setTrends] = useState<Record<string, Trend> | null>(null)
+  const [trendsError, setTrendsError] = useState<string | null>(null)
+  const [focus, setFocus] = useState<Focus | null>(null)
+  const [biomarker, setBiomarker] = useState<string | null>(null)
+  const trendSection = useRef<HTMLElement>(null)
+
+  function showTrend(name: string) {
+    setBiomarker(name)
+    trendSection.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  function loadTrends() {
+    getTrends()
+      .then((t) => {
+        setTrends(t)
+        setTrendsError(null)
+      })
+      .catch((err) => setTrendsError(errorMessage(err)))
+  }
 
   useEffect(() => {
     listReports()
       .then(setReports)
       .catch((err) => setError(errorMessage(err)))
+    loadTrends()
   }, [])
 
   return (
     <div className="flex flex-col gap-5 pb-16 text-[15px] text-slate-800">
       <h1>Dashboard</h1>
+
+      {reports && reports.length > 0 && trends && (
+        <section className={`${card} flex flex-col gap-3`}>
+          <div>
+            <h2 className="text-lg font-semibold">What changed</h2>
+            <p className="text-xs text-slate-500">
+              Tests on more than one report: the latest value, the change since the report before, and the trend.
+              Out-of-range results come first. Select one to see it in detail.
+            </p>
+          </div>
+          <SparklineGrid trends={trends} selected={biomarker} onSelect={showTrend} />
+        </section>
+      )}
+
+      {reports && reports.length > 0 && (
+        <section className={`${card} flex flex-col gap-3`}>
+          <div>
+            <h2 className="text-lg font-semibold">Results over time</h2>
+            <p className="text-xs text-slate-500">How many tests on each saved report were in or out of range.</p>
+          </div>
+          <ReportSummaryChart reports={reports} />
+        </section>
+      )}
+
+      {reports && reports.length > 0 && (
+        <section ref={trendSection} className={`${card} flex scroll-mt-4 flex-col gap-3`}>
+          <div>
+            <h2 className="text-lg font-semibold">Biomarker trends</h2>
+            <p className="text-xs text-slate-500">
+              One test across your saved reports, in a standard unit so different labs line up. The shaded band is each
+              report's own reference range.
+            </p>
+          </div>
+          {trendsError && <div className={alert}>{trendsError}</div>}
+          {!trendsError && trends === null && <p className="text-sm text-slate-500">Loading…</p>}
+          {trends && (
+            <BiomarkerTrendChart
+              trends={trends}
+              selected={biomarker}
+              onSelectBiomarker={setBiomarker}
+              onSelectReport={(id) => setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1 }))}
+            />
+          )}
+        </section>
+      )}
 
       <section className="flex flex-col gap-3.5">
         <div className="flex items-baseline justify-between gap-4">
@@ -211,7 +306,11 @@ export default function DashboardPage() {
           <SavedReportCard
             key={r.id}
             report={r}
-            onDeleted={(id) => setReports((list) => list?.filter((x) => x.id !== id) ?? null)}
+            focus={focus}
+            onDeleted={(id) => {
+              setReports((list) => list?.filter((x) => x.id !== id) ?? null)
+              loadTrends()
+            }}
           />
         ))}
       </section>

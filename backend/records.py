@@ -7,8 +7,10 @@ store report metadata in PostgreSQL. A retry syncs an existing local record
 using its original UUID, including records saved before database integration.
 
 Routes (all require login):
-  POST   /api/records           save an uploaded report: {"upload_id", "filename", "results"?}
-  GET    /api/records           the user's saved reports, newest first (summaries)
+  POST   /api/records           save an uploaded report: {"upload_id", "filename", "results"?, "patient"?}
+  GET    /api/records           the user's saved reports, newest first (summaries, with
+                                each model's value in `model_values` for charts)
+  GET    /api/records/trends    every numeric biomarker across the user's reports, oldest first
   GET    /api/records/<id>      one saved report, with its full parsed document
   GET    /api/records/<id>/pdf  the original PDF
   DELETE /api/records/<id>      remove a saved report and its PDF
@@ -28,11 +30,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from flask import Blueprint, current_app, g, jsonify, request, send_file
 from werkzeug.utils import secure_filename
 
-from analysis import available_analyses
+from analysis import available_analyses, report_models
 from auth import require_auth
+from biomarkers import BIOMARKERS, PANELS
 from lab_parser import parse_lab_report
-from models import Report, User, db
-from reports import MAX_PAGES, UPLOAD_ID_RE, recompute
+from db_models import Report, User, db
+from panels import _members
+from units import to_canonical
+from reports import MAX_PAGES, UPLOAD_ID_RE, recompute, request_patient
 from status import result_status
 
 RECORD_ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -128,7 +133,18 @@ def _summary_counts(results):
     return counts
 
 
-def _build_record(user_id, upload_id, filename, document, num_pages, confirmed_results):
+def _model_values(analyses, overall):
+    """Each model that produced a value, flattened for the dashboard's charts."""
+    outputs = [(None, m) for m in overall or []]
+    outputs += [(a["id"], m) for a in analyses or [] for m in a.get("models", [])]
+    return [
+        {"name": m["name"], "value": m["value"], "unit": m.get("unit"), "band": m.get("band"),
+         "panel": panel, "model_version": m.get("model_version")}
+        for panel, m in outputs if m.get("value") is not None
+    ]
+
+
+def _build_record(user_id, upload_id, filename, document, num_pages, confirmed_results, patient):
     report_date = document.get("report_date") or {}
     record = {
         "id": uuid4().hex,
@@ -148,19 +164,96 @@ def _build_record(user_id, upload_id, filename, document, num_pages, confirmed_r
         # Results after the user reviewed and corrected them, if they did.
         "confirmed_results": None,
         "confirmed_analyses": None,
+        # Models that use the whole report, such as biological age.
+        "confirmed_overall": None,
+        # Age, sex, height, weight and BMI the analyses were computed with.
+        "patient": patient,
+        "model_values": [],
     }
     if confirmed_results is not None:
         record["status"] = "reviewed"
         record["confirmed_results"] = confirmed_results
-        record["confirmed_analyses"] = available_analyses(confirmed_results)
+        record["confirmed_analyses"] = available_analyses(confirmed_results, patient)
+        record["confirmed_overall"] = report_models(confirmed_results, patient)
+        record["model_values"] = _model_values(record["confirmed_analyses"], record["confirmed_overall"])
     record["stored_filename"] = f"pdfs/{record['id']}.pdf"
     record["summary"] = _summary_counts(confirmed_results or document.get("results", []))
     return record
 
 
 def _without_document(record):
-    hidden = ("document", "confirmed_results", "confirmed_analyses")
+    hidden = ("document", "confirmed_results", "confirmed_analyses", "confirmed_overall")
     return {k: v for k, v in record.items() if k not in hidden}
+
+
+# Each biomarker's first panel, for grouping the trend picker. Biomarkers in no panel
+# (tumor markers, serology, ...) are grouped under "other".
+_PANEL_OF = {}
+for _panel_id, _panel in PANELS.items():
+    for _name in _members(_panel):
+        _PANEL_OF.setdefault(_name, _panel_id)
+_BIOMARKER_ORDER = {name: i for i, name in enumerate(BIOMARKERS)}
+
+
+def _record_results(record):
+    """The results to chart: the reviewed ones if the user reviewed them, else as parsed.
+    Both are enriched (see panels.enrich), so `canonical` and `value_std` are set either way."""
+    if record.get("confirmed_results") is not None:
+        return record["confirmed_results"]
+    return (record.get("document") or {}).get("results", [])
+
+
+def _ref_std(result, bound):
+    """A reference-range bound converted to the same canonical unit as `value_std`."""
+    return to_canonical(result["canonical"], result.get(bound), result.get("unit"))[0]
+
+
+def _trends(records):
+    """Canonical name -> {unit, panel, panel_name, order, points}, one point per report
+    that measured it, oldest first.
+
+    Only numeric values in a known canonical unit are charted: word answers, derived
+    values (computed from other results, not measured), and values whose unit couldn't
+    be converted are left out. Reports without a test date use the date they were saved,
+    marked `dated: False`. Each point carries its own report's reference range, since
+    ranges differ between labs.
+    """
+    trends = {}
+    for record in records:
+        dated = record.get("test_date") is not None
+        when = record["test_date"] if dated else record["created_at"][:10]
+        seen = set()
+        for r in _record_results(record):
+            name = r.get("canonical")
+            if (not name or name in seen or r.get("derived") or r.get("kind") == "text"
+                    or r.get("value_std") is None or not r.get("unit_std")):
+                continue
+            seen.add(name)  # a report that lists a test twice is charted once
+            panel = _PANEL_OF.get(name)
+            trend = trends.setdefault(name, {
+                "unit": r["unit_std"],
+                "panel": panel or "other",
+                "panel_name": PANELS[panel]["name"] if panel else "Other",
+                "order": _BIOMARKER_ORDER.get(name, len(_BIOMARKER_ORDER)),
+                "points": [],
+            })
+            trend["points"].append({
+                "date": when,
+                "dated": dated,
+                "value": r["value_std"],
+                "ref_low": _ref_std(r, "ref_low"),
+                "ref_high": _ref_std(r, "ref_high"),
+                "status": result_status(r),
+                "suspect": bool(r.get("suspect")),
+                "value_text": r.get("value_text"),
+                "original_unit": r.get("unit"),
+                "record_id": record["id"],
+                "filename": record["original_filename"],
+                "created_at": record["created_at"],
+            })
+    for trend in trends.values():
+        trend["points"].sort(key=lambda p: (p["date"], p["created_at"]))
+    return trends
 
 
 def _find(record_id):
@@ -205,7 +298,8 @@ def save_record():
                 if document is None:
                     return jsonify({"error": "No text found in PDF (it may be a scanned image)."}), 400
 
-                record = _build_record(user_id, upload_id, filename, document, num_pages, confirmed)
+                record = _build_record(user_id, upload_id, filename, document, num_pages, confirmed,
+                                       request_patient())
                 pdf = _pdf_path(record["id"])
                 pdf.parent.mkdir(parents=True, exist_ok=True)
                 try:
@@ -233,6 +327,12 @@ def save_record():
 def list_records():
     records = sorted(_load(g.auth_user["id"]), key=lambda r: r["created_at"], reverse=True)
     return jsonify({"records": [_without_document(r) for r in records]})
+
+
+@records_bp.route("/records/trends", methods=["GET"])
+@require_auth
+def record_trends():
+    return jsonify({"trends": _trends(_load(g.auth_user["id"]))})
 
 
 @records_bp.route("/records/<record_id>", methods=["GET"])

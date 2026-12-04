@@ -10,7 +10,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import app
-from models import Report, User, db
+from db_models import Report, User, db
 
 AUTH_HEADERS = {"Authorization": "Bearer test-token"}  # accepted by conftest.py
 REPORT_LINES = [
@@ -105,6 +105,22 @@ def test_save_keeps_corrected_results(client):
     saved_glucose = next(r for r in full["confirmed_results"] if r["canonical"] == "Glucose")
     assert saved_glucose["value"] == 85
     assert full["confirmed_analyses"] is not None
+
+
+def test_save_runs_models_with_the_patient(client):
+    upload_id, document = upload_and_parse(client)
+    corrected = [dict(r) for r in document["results"] if not r.get("derived")]
+    patient = {"age": 50, "sex": "female", "height_cm": 165, "weight_kg": 70}
+
+    record = save(client, upload_id, results=corrected, patient=patient).json["record"]
+    assert "confirmed_overall" not in record  # the list stays small
+
+    full = client.get(f"/api/records/{record['id']}", headers=AUTH_HEADERS).json["record"]
+    assert full["patient"]["age"] == 50 and full["patient"]["bmi"] == 25.7
+    assert isinstance(full["confirmed_overall"], list)
+    # Every charted value is a computed model output.
+    outputs = full["confirmed_overall"] + [m for a in full["confirmed_analyses"] for m in a["models"]]
+    assert {v["name"] for v in record["model_values"]} == {m["name"] for m in outputs if m.get("value") is not None}
 
 
 def test_saving_twice_returns_the_same_record(client):
@@ -235,3 +251,104 @@ def test_local_development_save_skips_database(client, monkeypatch):
     assert save(client, upload_and_parse(client)[0]).status_code == 201
     with app.app_context():
         assert Report.query.count() == User.query.count() == 0
+
+
+# --- Trends ---
+
+def save_report(client, lines, filename="report.pdf", reviewed=None):
+    """Upload, parse and save a report with these lines. `reviewed(results)` can
+    correct the parsed results before saving, as the review step would."""
+    res = client.post("/api/upload", data={"file": (io.BytesIO(make_pdf(lines)), filename)})
+    upload_id = res.json["upload_id"]
+    document = client.post(f"/api/uploads/{upload_id}/parse").json["document"]
+    extra = {}
+    if reviewed is not None:
+        extra["results"] = reviewed([dict(r) for r in document["results"] if not r.get("derived")])
+    res = save(client, upload_id, filename, **extra)
+    assert res.status_code == 201
+    return res.json["record"]
+
+
+def trends(client):
+    res = client.get("/api/records/trends", headers=AUTH_HEADERS)
+    assert res.status_code == 200
+    return res.json["trends"]
+
+
+def test_trends_empty_without_reports(client):
+    assert trends(client) == {}
+
+
+def test_trends_follow_each_biomarker_oldest_first(client):
+    # Saved newest first, to show points are ordered by test date, not save order.
+    later = save_report(client, ["Date Collected: 06/15/2025", "Glucose 110 mg/dL 70 - 99"], "june.pdf")
+    earlier = save_report(client, REPORT_LINES, "january.pdf")
+
+    glucose = trends(client)["Glucose"]
+    assert glucose["unit"] == "mg/dL"
+    assert glucose["panel"] == "cmp" and glucose["panel_name"]
+    assert [(p["date"], p["value"], p["status"], p["record_id"], p["filename"]) for p in glucose["points"]] == [
+        ("2025-01-21", 130, "HIGH", earlier["id"], "january.pdf"),
+        ("2025-06-15", 110, "HIGH", later["id"], "june.pdf"),
+    ]
+    assert all(p["dated"] and (p["ref_low"], p["ref_high"]) == (70, 99) for p in glucose["points"])
+    # Hemoglobin was only on one report.
+    assert len(trends(client)["Hemoglobin"]["points"]) == 1
+
+
+def test_trends_use_canonical_units_and_convert_the_range(client):
+    save_report(client, ["Date Collected: 01/21/2025", "Total Cholesterol 5.0 mmol/L 3.0 - 5.2"])
+    (point,) = trends(client)["Total Cholesterol"]["points"]
+    assert trends(client)["Total Cholesterol"]["unit"] == "mg/dL"
+    assert point["value"] == 193.35
+    assert (point["ref_low"], point["ref_high"]) == (116.01, 201.084)
+    # The tooltip shows the value as printed.
+    assert (point["value_text"], point["original_unit"]) == ("5.0", "mmol/L")
+
+
+def test_trends_skip_word_answers_and_derived_values(client):
+    save_report(client, [
+        "Date Collected: 01/21/2025",
+        "Total Cholesterol 200 mg/dL 100 - 199",
+        "HDL Cholesterol 50 mg/dL 40 - 60",
+        "HIV I & II Antibodies Non Reactive",
+    ])
+    names = set(trends(client))
+    assert {"Total Cholesterol", "HDL Cholesterol"} <= names
+    assert "Non-HDL Cholesterol" not in names  # derived
+    assert "HIV Ab/Ag" not in names  # word answer
+
+
+def test_trends_fall_back_to_save_date_without_a_test_date(client):
+    record = save_report(client, ["Date Collected: 03/04/2025", "Glucose 90 mg/dL 70 - 99"])
+    assert record["test_date"] is None  # 3 April or 4 March?
+    (point,) = trends(client)["Glucose"]["points"]
+    assert point["dated"] is False
+    assert point["date"] == record["created_at"][:10]
+
+
+def test_trends_use_reviewed_results(client):
+    def correct(results):
+        glucose = next(r for r in results if r["canonical"] == "Glucose")
+        glucose.update(value=85, value_text="85", flag=None)
+        return results
+
+    save_report(client, REPORT_LINES, reviewed=correct)
+    (point,) = trends(client)["Glucose"]["points"]
+    assert (point["value"], point["status"]) == (85, "normal")
+
+
+def test_trends_flag_implausible_values(client):
+    save_report(client, ["Date Collected: 01/21/2025", "Glucose 9000 mg/dL 70 - 99"])
+    (point,) = trends(client)["Glucose"]["points"]
+    assert point["suspect"] is True
+
+
+def test_trends_require_login_and_are_per_user(client, monkeypatch):
+    assert client.get("/api/records/trends").status_code == 401
+    save_report(client, REPORT_LINES)
+
+    other = Mock(status_code=200, ok=True)
+    other.json.return_value = {"id": "22222222-2222-2222-2222-222222222222"}
+    monkeypatch.setattr(requests, "get", Mock(return_value=other))
+    assert trends(client) == {}
