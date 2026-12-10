@@ -33,6 +33,30 @@
   padding-bottom: 4rem;
 }
 
+.dark .analyzer {
+  --surface: #0f172a;
+  --surface-2: #1e293b;
+  --text: #e2e8f0;
+  --muted: #94a3b8;
+  --border: #334155;
+  --primary: #2bb3bf;
+  --primary-hover: #4cc6d1;
+  --primary-soft: #11343a;
+
+  --normal: #4ade80;
+  --normal-soft: #14361f;
+  --high: #fb923c;
+  --high-soft: #431d0a;
+  --low: #60a5fa;
+  --low-soft: #172554;
+  --abnormal: #f87171;
+  --abnormal-soft: #450a0a;
+  --unknown: #94a3b8;
+  --unknown-soft: #1e293b;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
 .analyzer h1 { margin: 0; }
 .analyzer h2 { font-size: 1.15rem; font-weight: 600; margin: 0; }
 .analyzer h3 { font-size: 0.95rem; font-weight: 600; margin: 1rem 0 0.35rem; }
@@ -183,6 +207,18 @@
   background: var(--high-soft); color: var(--high);
 }
 
+/* Patient */
+.analyzer .patient-fields {
+  display: grid; grid-template-columns: repeat(4, minmax(110px, 160px)) 1fr; gap: 0.75rem; align-items: end;
+  padding-bottom: 1rem; margin-bottom: 0.75rem; border-bottom: 1px solid var(--border);
+}
+.analyzer .patient-fields select {
+  width: 100%; font: inherit; color: var(--text); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 6px; padding: 0.35rem 0.5rem;
+}
+.analyzer .patient-fields p { padding-bottom: 0.45rem; }
+@media (max-width: 900px) { .analyzer .patient-fields { grid-template-columns: 1fr 1fr; } .analyzer .patient-fields p { grid-column: 1 / -1; } }
+
 /* Panels */
 .analyzer .panel-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 .analyzer .chip {
@@ -259,10 +295,23 @@
 }
 .analyzer .index-value { font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .analyzer .index-name { font-size: 0.78rem; color: var(--muted); }
-.analyzer .model-output pre {
-  margin: 0.25rem 0 0; font-size: 0.75rem; background: var(--surface-2); border: 1px solid var(--border);
-  border-radius: 8px; padding: 0.6rem; overflow: auto;
+.analyzer .model-outputs { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0.6rem; }
+.analyzer .model-output {
+  border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px;
+  padding: 0.7rem 0.85rem; background: var(--surface-2); display: flex; flex-direction: column; gap: 0.3rem;
 }
+.analyzer .model-output-missing { border-left-color: var(--unknown); border-left-style: dashed; }
+.analyzer .model-output-low { border-left-color: var(--normal); }
+.analyzer .model-output-intermediate { border-left-color: var(--high); }
+.analyzer .model-output-high { border-left-color: var(--abnormal); }
+.analyzer .model-output .pill { align-self: flex-start; }
+.analyzer .pill-band-low { background: var(--normal-soft); color: var(--normal); }
+.analyzer .pill-band-intermediate { background: var(--high-soft); color: var(--high); }
+.analyzer .pill-band-high { background: var(--abnormal-soft); color: var(--abnormal); }
+.analyzer .model-output-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.analyzer .model-output-name { font-weight: 600; }
+.analyzer .model-output-value { font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.analyzer .model-output p { color: var(--muted); }
 .analyzer .panel-analysis .summary { border-top: 1px solid var(--border); padding-top: 0.9rem; }
 
 /* Results table */
@@ -287,3 +336,15 @@
   white-space: pre-wrap; background: var(--surface); border: 1px solid var(--border);
   border-radius: 8px; padding: 1rem; font-size: 0.75rem; max-height: 400px; overflow: auto;
 }
+
+
+/* Save results card at the bottom */
+.analyzer .save-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 1.25rem; flex-wrap: wrap;
+  border-color: var(--primary); background: var(--primary-soft);
+}
+.analyzer .save-card > div { flex: 1; min-width: 240px; }
+.analyzer .save-card p { margin-top: 0.3rem; font-size: 0.9rem; }
+.analyzer .save-card .alert { margin-top: 0.75rem; }
+.analyzer .save-card.saved { border-color: var(--normal); background: var(--normal-soft); }
+.analyzer .save-card.saved h2 { color: var(--normal); }

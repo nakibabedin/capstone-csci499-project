@@ -3,3 +3,9 @@ flask-cors
 pymupdf
 ollama
 pytest
+Flask-SQLAlchemy
+psycopg[binary]
+python-dotenv
+requests
+filelock
+scikit-learn==1.9.1  # trained models (models/trained/) are pickled; must match ml/requirements.txt
