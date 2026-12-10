@@ -109,6 +109,28 @@ class UploadTests(unittest.TestCase):
         # Cleanup can fail too. The error is logged and the response stays JSON.
         self.assertEqual(len(list(Path(self.folder.name).iterdir())), 1)
 
+    def test_download_returns_the_saved_pdf(self):
+        content = b"%PDF-1.4\nsynthetic test fixture"
+        upload_id = self.upload(content).json["upload_id"]
+        response = self.client.get(f"/api/uploads/{upload_id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, content)
+        self.assertEqual(response.mimetype, "application/pdf")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        response.close()
+
+    def test_download_rejects_malformed_ids(self):
+        for upload_id in ("not-an-id", "A" * 32, "0" * 31, "..app.py"):
+            with self.subTest(upload_id=upload_id):
+                self.assertEqual(self.client.get(f"/api/uploads/{upload_id}").status_code, 400)
+        # Slashes never reach the handler, so paths outside the folder are unreachable.
+        self.assertEqual(self.client.get("/api/uploads/..%2f..%2fapp.py").status_code, 404)
+
+    def test_download_unknown_id_is_404(self):
+        response = self.client.get(f"/api/uploads/{'0' * 32}")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json, {"error": "Upload not found"})
+
 
 if __name__ == "__main__":
     unittest.main()
