@@ -46,7 +46,6 @@ Thumbs.db
 *.swp
 *.swo
 *.log
-frontend/.env.example
 
 # ---------- ML notebooks ----------
 ml/data/
